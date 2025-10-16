@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Campus Connect</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .tab-active { border-color: #3b82f6; color: #3b82f6; }
+        .modal { display: none; }
+        .modal.is-open { display: flex; }
+        #notification-toast { transition: transform 0.3s ease-in-out, opacity 0.3s ease-in-out; }
+    </style>
+</head>
+<body>
+    <div id="app-container">
+        <div id="auth-view" class="min-h-screen bg-slate-100 flex items-center justify-center p-4"></div>
+        <div id="main-app-view" class="hidden"></div>
+    </div>
+    
+    <div id="post-modal" class="modal fixed inset-0 bg-gray-600 bg-opacity-50 h-full w-full items-center justify-center p-4">
+        <div class="relative mx-auto p-5 border w-full max-w-lg shadow-lg rounded-md bg-white">
+            <div id="modal-content"></div>
+        </div>
+    </div>
+
+    <div id="notification-toast" class="fixed bottom-5 right-5 bg-green-500 text-white py-2 px-4 rounded-lg shadow-lg transform translate-y-20 opacity-0"></div>
+
+    <script>
+        const API_BASE_URL = 'http://localhost:5000/api';
+        
+        const authView = document.getElementById('auth-view');
+        const mainAppView = document.getElementById('main-app-view');
+        const postModal = document.getElementById('post-modal');
+        let currentUser = null;
+        let appCache = {};
+        let currentTab = 'tab-dashboard';
+
+        // --- CORE AUTH & NAVIGATION ---
+        function checkAuth() {
+            const user = localStorage.getItem('currentUser');
+            if (user) {
+                currentUser = JSON.parse(user);
+                renderMainApp();
+                switchTab('tab-dashboard');
+            } else {
+                renderAuthView();
+            }
+        }
+
+        function logout() {
+            localStorage.removeItem('currentUser');
+            currentUser = null;
+            appCache = {};
+            mainAppView.innerHTML = '';
+            checkAuth();
+        }
+
+        async function apiCall(endpoint, method = 'GET', body = null) {
+            const options = { method, headers: { 'Content-Type': 'application/json' } };
+            if (body) options.body = JSON.stringify(body);
+            const response = await fetch(`${API_BASE_URL}/${endpoint}`, options);
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'An unknown error occurred.');
+            return data;
+        }
+        
+        function showNotification(message, type = 'success') {
+            const toast = document.getElementById('notification-toast');
+            toast.textContent = message;
+            toast.className = 'fixed bottom-5 right-5 text-white py-2 px-4 rounded-lg shadow-lg transform translate-y-20 opacity-0'; // Reset
+            toast.classList.add(type === 'error' ? 'bg-red-500' : 'bg-green-500');
+            setTimeout(() => { toast.classList.remove('translate-y-20', 'opacity-0'); }, 100);
+            setTimeout(() => { toast.classList.add('translate-y-20', 'opacity-0'); }, 3000);
+        }
+
+        // --- AUTH VIEW (Unchanged) ---
+        function renderAuthView(isRegister = false) {
+             mainAppView.classList.add('hidden');
+            authView.classList.remove('hidden');
+            authView.innerHTML = `
+                <div class="w-full max-w-md bg-white p-8 rounded-lg shadow-md">
+                    <h1 class="text-3xl font-bold text-center text-slate-800 mb-2">Welcome</h1>
+                    <p class="text-slate-500 text-center mb-6">Please log in or register to continue.</p>
+                    <div id="auth-error" class="text-red-500 text-sm text-center mb-4 min-h-[20px]"></div>
+                    <form id="login-form" class="space-y-4 ${isRegister ? 'hidden' : ''}">
+                        <div><label for="login-name" class="block text-sm">Name</label><input type="text" id="login-name" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <div><label for="login-password" class="block text-sm">Password</label><input type="password" id="login-password" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <button type="submit" class="w-full py-2 bg-blue-600 text-white rounded-lg">Log In</button>
+                        <p class="text-center text-sm pt-2">No account? <a href="#" id="show-register-link" class="font-medium text-blue-600">Register</a></p>
+                    </form>
+                    <form id="register-form" class="space-y-4 ${isRegister ? '' : 'hidden'}">
+                        <div><label for="register-name" class="block text-sm">Name</label><input type="text" id="register-name" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <div><label for="register-password" class="block text-sm">Password</label><input type="password" id="register-password" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <div><label for="register-role" class="block text-sm">I am a...</label><select id="register-role" class="mt-1 w-full border-slate-300 rounded-md"><option value="student">Student</option><option value="teacher">Teacher</option><option value="staff">Staff</option><option value="alumnus">Alumnus</option></select></div>
+                        <div id="staff-fields" class="hidden"><label for="register-job" class="block text-sm">Job Title</label><input type="text" id="register-job" class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <div id="alumnus-fields" class="hidden space-y-4">
+                            <div><label for="register-gradYear" class="block text-sm">Graduation Year</label><input type="number" id="register-gradYear" class="mt-1 w-full border-slate-300 rounded-md"></div>
+                            <div><label for="register-company" class="block text-sm">Company</label><input type="text" id="register-company" class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        </div>
+                        <button type="submit" class="w-full py-2 bg-blue-600 text-white rounded-lg">Register</button>
+                        <p class="text-center text-sm pt-2">Have an account? <a href="#" id="show-login-link" class="font-medium text-blue-600">Log in</a></p>
+                    </form>
+                </div>`;
+            attachAuthListeners();
+        }
+
+        function attachAuthListeners() {
+            document.getElementById('show-register-link').addEventListener('click', (e) => { e.preventDefault(); renderAuthView(true); });
+            document.getElementById('show-login-link').addEventListener('click', (e) => { e.preventDefault(); renderAuthView(false); });
+            document.getElementById('register-role').addEventListener('change', (e) => {
+                document.getElementById('staff-fields').classList.toggle('hidden', e.target.value !== 'staff');
+                document.getElementById('alumnus-fields').classList.toggle('hidden', e.target.value !== 'alumnus');
+            });
+            document.getElementById('login-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const [name, password] = [document.getElementById('login-name').value, document.getElementById('login-password').value];
+                try {
+                    const user = await apiCall('auth/login', 'POST', { name, password });
+                    localStorage.setItem('currentUser', JSON.stringify(user));
+                    checkAuth();
+                } catch (error) { document.getElementById('auth-error').textContent = error.message; }
+            });
+            document.getElementById('register-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const role = document.getElementById('register-role').value;
+                const payload = {
+                    name: document.getElementById('register-name').value,
+                    password: document.getElementById('register-password').value,
+                    role: role,
+                };
+                if (role === 'staff') payload.job = document.getElementById('register-job').value;
+                if (role === 'alumnus') {
+                    payload.gradYear = document.getElementById('register-gradYear').value;
+                    payload.company = document.getElementById('register-company').value;
+                }
+                try {
+                    const user = await apiCall('auth/register', 'POST', payload);
+                    localStorage.setItem('currentUser', JSON.stringify(user));
+                    checkAuth();
+                } catch (error) { document.getElementById('auth-error').textContent = error.message; }
+            });
+        }
+
+        // --- MAIN APP VIEW RENDERING AND LOGIC ---
+        function renderMainApp() {
+            authView.classList.add('hidden');
+            mainAppView.classList.remove('hidden');
+            mainAppView.innerHTML = `
+                <div class="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+                    <header class="flex flex-wrap justify-between items-center gap-4 mb-6 pb-4 border-b border-slate-200">
+                        <div><h1 class="text-3xl font-bold text-slate-800">Campus Connect</h1><p class="text-slate-500">Welcome, <span class="font-semibold">${currentUser.name}</span>!</p></div>
+                        <button id="logout-btn" class="px-4 py-2 bg-slate-200 rounded-md">Logout</button>
+                    </header>
+                    <div class="mb-6"><nav class="-mb-px flex space-x-6 overflow-x-auto">
+                        <a href="#" id="tab-dashboard" class="border-transparent text-slate-500 py-4 px-1 border-b-2 font-medium text-sm whitespace-nowrap">My Dashboard</a>
+                        <a href="#" id="tab-marketplace" class="tab-active py-4 px-1 border-b-2 font-medium text-sm whitespace-nowrap">Marketplace</a>
+                        <a href="#" id="tab-staff" class="border-transparent text-slate-500 py-4 px-1 border-b-2 font-medium text-sm whitespace-nowrap">Staff Services</a>
+                        <a href="#" id="tab-alumni" class="border-transparent text-slate-500 py-4 px-1 border-b-2 font-medium text-sm whitespace-nowrap">Alumni Network</a>
+                    </nav></div>
+                    <main id="content-area"></main>
+                </div>`;
+            attachMainAppListeners();
+        }
+        
+        function attachMainAppListeners() {
+            document.getElementById('logout-btn').addEventListener('click', logout);
+            document.querySelectorAll('nav a').forEach(tab => tab.addEventListener('click', e => { e.preventDefault(); switchTab(e.currentTarget.id); }));
+            
+            document.getElementById('main-app-view').addEventListener('click', async (e) => {
+                const button = e.target.closest('button');
+                if (!button) return;
+
+                if (button.classList.contains('buy-btn')) {
+                    const targetId = button.dataset.targetId;
+                    try {
+                        button.disabled = true;
+                        button.textContent = 'Purchasing...';
+                        const result = await apiCall('transaction/buy', 'POST', { buyerId: currentUser.id, targetId });
+                        button.textContent = 'Purchased!';
+                        button.classList.remove('bg-green-500', 'hover:bg-green-600');
+                        button.classList.add('bg-slate-400', 'cursor-not-allowed');
+                        showNotification(`Successfully purchased: ${result.itemName}`);
+                        appCache = {}; // Invalidate cache to reflect changes
+                    } catch (error) {
+                        button.disabled = false;
+                        button.textContent = 'Buy';
+                        showNotification(error.message, 'error');
+                    }
+                } 
+                else if (button.classList.contains('delete-btn')) {
+                    const targetId = button.dataset.targetId;
+                    if (confirm("Are you sure you want to delete this post? This action cannot be undone.")) {
+                        try {
+                            button.disabled = true;
+                            button.textContent = 'Deleting...';
+                            await apiCall(`items/${targetId}`, 'DELETE', { userId: currentUser.id });
+                            showNotification('Post successfully deleted.');
+                            appCache = {}; // Invalidate cache
+                            switchTab(currentTab); // Refresh the current view
+                        } catch (error) {
+                            button.disabled = false;
+                            button.textContent = 'Delete';
+                            showNotification(error.message, 'error');
+                        }
+                    }
+                }
+            });
+        }
+
+        async function switchTab(activeTabId, searchTerm = '') {
+            currentTab = activeTabId;
+            // FIX: Robust tab highlighting logic
+            document.querySelectorAll('nav a').forEach(tab => {
+                tab.classList.remove('tab-active');
+                tab.classList.add('border-transparent', 'text-slate-500');
+            });
+            const activeLink = document.getElementById(activeTabId);
+            if (activeLink) {
+                activeLink.classList.remove('border-transparent', 'text-slate-500');
+                activeLink.classList.add('tab-active');
+            }
+
+            const contentArea = document.getElementById('content-area');
+            const cacheKey = searchTerm ? `${activeTabId}-${searchTerm}` : activeTabId;
+
+            if (appCache[cacheKey]) {
+                const { renderer, data, term } = appCache[cacheKey];
+                renderer(data, term);
+                return;
+            }
+
+            contentArea.innerHTML = `<div class="text-center p-12"><p class="text-slate-500">Loading...</p></div>`;
+            try {
+                const searchParam = searchTerm ? `?search=${encodeURIComponent(searchTerm)}` : '';
+                let renderer, data;
+
+                if (activeTabId === 'tab-dashboard') {
+                    renderer = renderDashboard;
+                    data = await Promise.all([
+                        apiCall(`users/${currentUser.id}/purchases`),
+                        apiCall(`users/${currentUser.id}/sales`)
+                    ]);
+                } else if (activeTabId === 'tab-marketplace') {
+                    renderer = renderMarketplace;
+                    data = await apiCall(`marketplace${searchParam}`);
+                } else if (activeTabId === 'tab-staff') {
+                    renderer = renderStaffServices;
+                    data = await apiCall(`staff-services${searchParam}`);
+                } else if (activeTabId === 'tab-alumni') {
+                    renderer = renderAlumni;
+                    data = await apiCall(`alumni${searchParam}`);
+                }
+                
+                appCache[cacheKey] = { renderer, data, term: searchTerm };
+                renderer(data, searchTerm);
+
+            } catch (error) { contentArea.innerHTML = `<div class="text-center p-12 bg-red-50 rounded-lg"><p class="text-red-600">${error.message}</p></div>`; }
+        }
+
+        function renderHeader(title, btn, searchConfig) {
+             const btnHtml = btn && btn.show ? `<button id="${btn.id}" class="px-4 py-2 bg-blue-600 text-white text-sm rounded-md">${btn.text}</button>` : '';
+            const searchHtml = searchConfig ? `
+                <div class="w-full md:w-1/2 flex gap-2">
+                    <input type="search" id="${searchConfig.id}-search-input" placeholder="${searchConfig.placeholder}" class="block w-full px-3 py-2 border border-slate-300 rounded-md text-sm">
+                    <button id="${searchConfig.id}-search-btn" class="px-4 py-2 bg-slate-600 text-white text-sm rounded-md">Search</button>
+                    <button id="${searchConfig.id}-show-all-btn" class="px-4 py-2 bg-slate-200 text-sm rounded-md whitespace-nowrap">Show All</button>
+                </div>
+            ` : '';
+            return `<div class="flex flex-wrap gap-4 justify-between items-center mb-4"><h2 class="text-2xl font-bold text-slate-800">${title}</h2>${searchHtml}${btnHtml}</div>`;
+        }
+        
+        // --- ADDED: renderDashboard function ---
+        function renderDashboard(data) {
+            const header = renderHeader('My Dashboard');
+            const [purchases, sales] = data;
+
+            const purchasesHtml = `
+                <div class="mb-8">
+                    <h3 class="text-xl font-semibold mb-3">My Purchases</h3>
+                    ${purchases.length ? `<div class="space-y-3">${purchases.map(({ item, seller }) => `
+                        <div class="bg-white p-3 rounded-lg border flex justify-between items-center">
+                            <div><p class="font-semibold">${item.title}</p><p class="text-sm text-slate-500">Bought from ${seller.name}</p></div>
+                            <span class="text-slate-600 font-medium">$${item.price}</span>
+                        </div>`).join('')}</div>` : `<div class="bg-white p-4 rounded-lg border"><p class="text-slate-500">You haven't purchased anything yet.</p></div>`}
+                </div>`;
+            const salesHtml = `
+                <div>
+                    <h3 class="text-xl font-semibold mb-3">Incoming Requests / Sales</h3>
+                    ${sales.length ? `<div class="space-y-3">${sales.map(({ buyer, item }) => `
+                        <div class="bg-white p-3 rounded-lg border flex justify-between items-center">
+                            <div><p class="font-semibold">${item.title}</p><p class="text-sm text-slate-500">Purchased by ${buyer.name}</p></div>
+                            <img src="${buyer.avatar}" alt="${buyer.name}" class="w-10 h-10 rounded-full">
+                        </div>`).join('')}</div>` : `<div class="bg-white p-4 rounded-lg border"><p class="text-slate-500">No one has purchased your items or services yet.</p></div>`}
+                </div>`;
+            
+            document.getElementById('content-area').innerHTML = header + purchasesHtml + salesHtml;
+        }
+
+        function renderBuyButton(ownerId, targetId) {
+            return `<button data-target-id="${targetId}" class="buy-btn mt-2 px-3 py-1 bg-green-500 text-white text-sm rounded-md hover:bg-green-600">Buy</button>`;
+        }
+
+        function renderDeleteButton(targetId) {
+            return `<button data-target-id="${targetId}" class="delete-btn mt-2 px-3 py-1 bg-red-500 text-white text-sm rounded-md hover:bg-red-600">Delete</button>`;
+        }
+
+        function renderMarketplace(items, searchTerm = '') {
+            if (!Array.isArray(items)) { items = []; }
+            const canPost = ['student', 'teacher'].includes(currentUser.role);
+            const searchConfig = { id: 'marketplace', placeholder: 'Search textbooks, tutoring...' };
+            const header = renderHeader('Marketplace', { show: canPost, id: 'post-marketplace-btn', text: 'Post New Item' }, searchConfig);
+            
+            const noResultsMessage = searchTerm ? `No items found matching "${searchTerm}".` : 'No items found in the marketplace.';
+            const content = items.length 
+                ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-6">${items.map(({ owner, item }) => `<div class="bg-white p-4 rounded-lg shadow-sm border flex gap-4"><img src="${owner.avatar}" alt="${owner.name}" class="w-16 h-16 rounded-full flex-shrink-0"><div class="flex-1"><div><h3 class="font-bold text-lg">${item.title}</h3><p class="text-sm text-slate-500">Sold by ${owner.name}</p></div><p class="text-slate-600 mt-2 text-sm">${item.description}</p></div><div class="text-right flex flex-col justify-between items-end"><span class="text-lg font-semibold text-blue-600">$${item.price}</span>${owner.id === currentUser.id ? renderDeleteButton(item.id) : renderBuyButton(owner.id, item.id)}</div></div>`).join('')}</div>` 
+                : `<div class="text-center p-12 bg-white rounded-lg border"><p class="text-slate-500">${noResultsMessage}</p></div>`;
+            
+            document.getElementById('content-area').innerHTML = header + content;
+            if (document.getElementById('marketplace-search-input')) document.getElementById('marketplace-search-input').value = searchTerm;
+            if (canPost) document.getElementById('post-marketplace-btn').addEventListener('click', () => openPostModal('marketplace'));
+            document.getElementById('marketplace-search-btn').addEventListener('click', () => switchTab('tab-marketplace', document.getElementById('marketplace-search-input').value));
+            document.getElementById('marketplace-show-all-btn').addEventListener('click', () => switchTab('tab-marketplace', ''));
+        }
+
+        function renderStaffServices(services, searchTerm = '') {
+            if (!Array.isArray(services)) { services = []; }
+            const canPost = currentUser.role === 'staff';
+            const searchConfig = { id: 'staff', placeholder: 'Search by service or job title...' };
+            const header = renderHeader('Staff Services', { show: canPost, id: 'post-staff-btn', text: 'Offer Service' }, searchConfig);
+
+            const noResultsMessage = searchTerm ? `No staff services found matching "${searchTerm}".` : 'No staff services available.';
+            const content = services.length 
+                ? `<div class="space-y-4">${services.map(({ staff, service }) => `<div class="bg-white p-4 rounded-lg shadow-sm border flex items-center gap-4"><img src="${staff.avatar}" alt="${staff.name}" class="w-20 h-20 rounded-full"><div class="flex-1"><div><h3 class="font-bold text-lg">${(service && service.title) || 'Service not specified'}</h3><p class="text-slate-500">By ${staff.name} (${staff.job})</p></div><p class="mt-1">${(service && service.description) || ''}</p></div><div class="text-right">${staff.id === currentUser.id && service ? renderDeleteButton(service.id) : (service ? renderBuyButton(staff.id, service.id) : '')}</div></div>`).join('')}</div>` 
+                : `<div class="text-center p-12 bg-white rounded-lg border"><p class="text-slate-500">${noResultsMessage}</p></div>`;
+            
+            document.getElementById('content-area').innerHTML = header + content;
+            if (document.getElementById('staff-search-input')) document.getElementById('staff-search-input').value = searchTerm;
+            if (canPost) document.getElementById('post-staff-btn').addEventListener('click', () => openPostModal('staff'));
+            document.getElementById('staff-search-btn').addEventListener('click', () => switchTab('tab-staff', document.getElementById('staff-search-input').value));
+            document.getElementById('staff-show-all-btn').addEventListener('click', () => switchTab('tab-staff', ''));
+        }
+
+        function renderAlumni(alumni, searchTerm = '') {
+            if (!Array.isArray(alumni)) { alumni = []; }
+            const canPost = currentUser.role === 'alumnus';
+            const searchConfig = { id: 'alumni', placeholder: 'Search by name or company...' };
+            const header = renderHeader('Alumni Network', { show: canPost, id: 'post-alumni-btn', text: 'Offer' }, searchConfig);
+            
+            const noResultsMessage = searchTerm ? `No alumni found matching "${searchTerm}".` : 'No alumni have registered yet.';
+            const content = alumni.length 
+                ? `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">${alumni.map(({ alumnus, mentorship }) => `<div class="bg-white p-4 rounded-lg shadow-sm border"><div class="flex items-center space-x-4"><img src="${alumnus.avatar}" alt="${alumnus.name}" class="w-16 h-16 rounded-full"><div><h3 class="font-bold text-lg">${alumnus.name}</h3><p class="text-sm text-slate-500">Works at ${alumnus.company}</p></div></div>${mentorship ? `<div class="mt-4 pt-4 border-t flex justify-between items-center"><p class="font-semibold">Offers: ${mentorship.title}</p>${alumnus.id === currentUser.id ? renderDeleteButton(mentorship.id) : renderBuyButton(alumnus.id, mentorship.id)}</div>` : ''}</div>`).join('')}</div>` 
+                : `<div class="text-center p-12 bg-white rounded-lg border"><p class="text-slate-500">${noResultsMessage}</p></div>`;
+            
+            document.getElementById('content-area').innerHTML = header + content;
+            if(document.getElementById('alumni-search-input')) document.getElementById('alumni-search-input').value = searchTerm;
+            if (canPost) document.getElementById('post-alumni-btn').addEventListener('click', () => openPostModal('alumnus'));
+            document.getElementById('alumni-search-btn').addEventListener('click', () => switchTab('tab-alumni', document.getElementById('alumni-search-input').value));
+            document.getElementById('alumni-show-all-btn').addEventListener('click', () => switchTab('tab-alumni', ''));
+        }
+        
+        function openPostModal(type) {
+            let formHtml;
+            if (type === 'marketplace') {
+                formHtml = `
+                    <h3 class="text-xl font-semibold mb-4">Post to Marketplace</h3><form id="post-item-form" class="space-y-4">
+                        <div><label class="block text-sm">Type</label><select name="type" required class="mt-1 w-full border-slate-300 rounded-md"><option value="good">Good (Single Sale)</option><option value="service">Service (Multiple Sales)</option></select></div>
+                        <div><label class="block text-sm">Title</label><input type="text" name="title" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <div><label class="block text-sm">Price ($)</label><input type="number" step="0.01" name="price" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        <div><label class="block text-sm">Description</label><textarea name="description" required class="mt-1 w-full border-slate-300 rounded-md"></textarea></div>
+                        <div class="flex justify-end gap-4 pt-4"><button type="button" id="cancel-post-btn" class="px-4 py-2 bg-slate-200 rounded-md">Cancel</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md">Post</button></div>
+                    </form>`;
+            } else {
+                const title = type === 'staff' ? 'Offer Service' : 'Offer Mentorship';
+                const priceField = type === 'staff' ? `<div><label class="block text-sm">Price ($)</label><input type="number" step="0.01" name="price" required class="mt-1 w-full border-slate-300 rounded-md"></div>` : `<input type="hidden" name="price" value="0">`;
+                formHtml = `
+                    <h3 class="text-xl font-semibold mb-4">${title}</h3><form id="post-service-form" class="space-y-4">
+                        <div><label class="block text-sm">Title</label><input type="text" name="title" required class="mt-1 w-full border-slate-300 rounded-md"></div>
+                        ${priceField}
+                        <div><label class="block text-sm">Description</label><textarea name="description" required class="mt-1 w-full border-slate-300 rounded-md"></textarea></div>
+                        <div class="flex justify-end gap-4 pt-4"><button type="button" id="cancel-post-btn" class="px-4 py-2 bg-slate-200 rounded-md">Cancel</button><button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-md">Post</button></div>
+                    </form>`;
+            }
+            document.getElementById('modal-content').innerHTML = formHtml;
+            postModal.classList.add('is-open');
+
+            document.getElementById('cancel-post-btn').addEventListener('click', () => postModal.classList.remove('is-open'));
+            
+            const formId = type === 'marketplace' ? 'post-item-form' : 'post-service-form';
+            const endpoint = type === 'marketplace' ? 'marketplace/new' : 'services/new';
+            const activeTab = type === 'marketplace' ? 'tab-marketplace' : (currentUser.role === 'staff' ? 'tab-staff' : 'tab-alumni');
+
+            document.getElementById(formId).addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const formData = new FormData(e.target);
+                const payload = { ...Object.fromEntries(formData.entries()), userId: currentUser.id, role: currentUser.role };
+                await apiCall(endpoint, 'POST', payload);
+                postModal.classList.remove('is-open');
+                appCache = {}; // Invalidate cache after posting
+                switchTab(activeTab);
+            });
+        }
+
+        // --- INITIAL LOAD ---
+        document.addEventListener('DOMContentLoaded', checkAuth);
+    </script>
+</body>
+</html>
+

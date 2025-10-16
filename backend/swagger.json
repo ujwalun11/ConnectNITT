@@ -1,0 +1,162 @@
+{
+      "openapi": "3.0.0",
+      "info": {
+        "title": "Campus Connect API",
+        "description": "API for a campus marketplace and social network using a Neo4j Knowledge Graph.",
+        "version": "1.0.0"
+      },
+      "servers": [
+        {
+          "url": "/api"
+        }
+      ],
+      "paths": {
+        "/auth/register": {
+          "post": {
+            "summary": "Request to register a new user",
+            "description": "Starts the registration process. Validates email and sends an OTP to the console.",
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string", "example": "123456789@nitt.edu" },
+                      "name": { "type": "string", "example": "Suresh" },
+                      "password": { "type": "string", "example": "password123" },
+                      "role": { "type": "string", "enum": ["student", "teacher", "staff", "alumnus"] }
+                    }
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": { "description": "OTP sent successfully." },
+              "400": { "description": "Invalid input or email format." },
+              "409": { "description": "User with this email already exists." }
+            }
+          }
+        },
+        "/auth/verify": {
+          "post": {
+            "summary": "Verify OTP and create a user",
+            "description": "Verifies the OTP and creates the user in the database.",
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string", "example": "123456789@nitt.edu" },
+                      "otp": { "type": "string", "example": "123456" }
+                    }
+                  }
+                }
+              }
+            },
+            "responses": {
+              "201": { "description": "User created successfully." },
+              "400": { "description": "Invalid OTP or OTP has expired." }
+            }
+          }
+        },
+        "/auth/login": {
+          "post": {
+            "summary": "Log in a user",
+            "description": "Authenticates a user based on their email and password.",
+             "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "email": { "type": "string", "example": "123456789@nitt.edu" },
+                      "password": { "type": "string", "example": "password123" }
+                    }
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": { "description": "Login successful." },
+              "401": { "description": "Invalid credentials." }
+            }
+          }
+        },
+        "/marketplace": {
+          "get": {
+            "summary": "Get all available marketplace items",
+            "parameters": [
+              {
+                "name": "search",
+                "in": "query",
+                "schema": { "type": "string" },
+                "description": "Optional search term to filter items by title or description."
+              }
+            ],
+            "responses": { "200": { "description": "A list of marketplace items." } }
+          }
+        },
+        "/marketplace/new": {
+          "post": {
+            "summary": "Post a new item to the marketplace",
+             "requestBody": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                        "userId": { "type": "string", "format": "uuid" },
+                        "title": { "type": "string" },
+                        "description": { "type": "string" },
+                        "price": { "type": "number" },
+                        "type": { "type": "string", "enum": ["good", "service"] }
+                    }
+                  }
+                }
+              }
+            },
+            "responses": { "201": { "description": "Item created." } }
+          }
+        },
+        "/transaction/buy": {
+            "post": {
+                "summary": "Purchase an item or service",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "buyerId": { "type": "string", "format": "uuid" },
+                                    "targetId": { "type": "string", "format": "uuid" }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": { "description": "Purchase successful." },
+                    "409": { "description": "Transaction not allowed (e.g., item already sold)." }
+                }
+            }
+        },
+        "/users/{user_id}/purchases": {
+            "get": {
+                "summary": "Get a user's purchase history",
+                "parameters": [ { "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                "responses": { "200": { "description": "A list of purchased items and their sellers." } }
+            }
+        },
+        "/users/{user_id}/sales": {
+            "get": {
+                "summary": "Get a user's sales history",
+                "parameters": [ { "name": "user_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                "responses": { "200": { "description": "A list of sold items and their buyers." } }
+            }
+        }
+      }
+    }
